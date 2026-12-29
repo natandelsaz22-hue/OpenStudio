@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../playlist/AudioView.h"
+#include "../playlist/Timeline.h"
 #include "../transport/TransportBar.h"
 
 namespace openstudio
@@ -26,13 +26,18 @@ private:
     void save (std::function<void()> then = nullptr);
     void chooseProject();
     void chooseAudio();
-    void import (const juce::File&);
+    void import (const juce::File&, int track, double seconds);
+    void toggleRecord();
+    void updateEditButtons();
     void showAudioSettings();
     void report (const juce::Result&);
 
     Session& session;
     TransportBar bar { session };
-    AudioView view { session };
+    Timeline timeline { session };
+    juce::TextButton addTrackButton, importButton, splitButton, duplicateButton, deleteButton,
+                     undoButton, redoButton, snapButton, zoomOutButton, zoomInButton;
+    double lastPosition = 0.0;
     juce::Label status;
     juce::TooltipWindow tooltips { this };
     std::unique_ptr<juce::FileChooser> chooser;

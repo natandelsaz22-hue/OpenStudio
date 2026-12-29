@@ -14,7 +14,7 @@ Solo necesitas un navegador y una cuenta gratuita de GitHub. No se instala ningu
    abre ese archivo de tu carpeta con el Bloc de notas, copia todo, pégalo y confirma.
 7. Abre la pestaña **Actions**. Verás "Instalador de Windows" en marcha. Puede tardar bastantes minutos.
 8. Con la marca verde, entra en esa ejecución y, abajo, en **Artifacts**, descarga
-   `OpenStudio-instalador`. Descomprime y ejecuta `OpenStudio-Setup-0.1.0.exe`.
+   `OpenStudio-instalador`. Descomprime y ejecuta `OpenStudio-Setup-….exe`.
 9. Si Windows muestra "Windows protegió su PC": **Más información > Ejecutar de todas formas**.
    Ocurre porque el instalador no está firmado.
 

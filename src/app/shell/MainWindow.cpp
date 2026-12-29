@@ -10,7 +10,7 @@ MainWindow::MainWindow (Session& session)
     main = new MainComponent (session);
     setContentOwned (main, true);
     setResizable (true, false);
-    setResizeLimits (900, 460, 10000, 10000);
+    setResizeLimits (1000, 500, 10000, 10000);
     centreWithSize (getWidth(), getHeight());
     setVisible (true);
     main->grabKeyboardFocus();

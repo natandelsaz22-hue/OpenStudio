@@ -1,7 +1,7 @@
 # OpenStudio
 
-DAW gratuito y de código abierto para Windows 11. **En desarrollo: Fase 2.**
-Reproduce un audio; todavía no graba ni permite componer.
+DAW gratuito y de código abierto para Windows 11. **En desarrollo: Fase 3.**
+Graba y edita audio en varias pistas; todavía no tiene Piano Roll, efectos ni exportación.
 
 - [Cómo obtener el instalador](docs/GUIA_SIN_PROGRAMAR.md)
 - [Arquitectura](docs/ARQUITECTURA.md)

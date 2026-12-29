@@ -45,6 +45,29 @@ TransportBar::TransportBar (Session& s) : session (s)
     setup (saveButton, "Guardar", "Guardar proyecto (Ctrl+S)", [this] { if (onSave) onSave(); });
     setup (playButton, "Reproducir", "Reproducir o pausar (barra espaciadora)", [this] { togglePlay(); });
     setup (stopButton, "Parar",   "Parar y volver al principio", [this] { session.stop(); refresh(); });
+    setup (recordButton, "Grabar", "Grabar en la pista marcada con R (tecla R)", [this] { if (onRecord) onRecord(); });
+    recordButton.setColour (juce::TextButton::buttonColourId, theme::danger.darker (0.6f));
+    recordButton.setColour (juce::TextButton::buttonOnColourId, theme::danger);
+
+    inputCaption.setText ("Entrada", juce::dontSendNotification);
+    inputBox.setTooltip (text ("Micrófono o instrumento que se graba"));
+    inputBox.setTextWhenNothingSelected ("Sin entrada");
+    inputBox.setTextWhenNoChoicesAvailable ("Sin entrada");
+    inputBox.setWantsKeyboardFocus (false);
+    inputBox.onChange = [this]
+    {
+        session.setInput (inputBox.getSelectedItemIndex());
+        session.setMonitoring (session.monitoring());
+    };
+
+    monitorButton.setButtonText ("Escucharme");
+    monitorButton.setTooltip (text ("Oír la entrada mientras grabas. Usa auriculares para evitar acoples."));
+    monitorButton.setWantsKeyboardFocus (false);
+    monitorButton.onClick = [this] { session.setMonitoring (monitorButton.getToggleState()); };
+
+    for (auto* c : std::initializer_list<juce::Component*> { &inputCaption, &inputBox, &monitorButton })
+        addAndMakeVisible (c);
+
     setup (metronomeButton, "Metrónomo", "Marca el pulso mientras se reproduce",
            [this] { session.setMetronome (metronomeButton.getToggleState()); });
     setup (audioButton, "Audio...", "Elegir tarjeta de sonido y latencia",
@@ -59,7 +82,7 @@ TransportBar::TransportBar (Session& s) : session (s)
     time.setColour (juce::Label::backgroundColourId, theme::background);
     time.setJustificationType (juce::Justification::centred);
 
-    tempoCaption.setText ("Tempo (BPM)", juce::dontSendNotification);
+    tempoCaption.setText ("BPM", juce::dontSendNotification);
     volumeCaption.setText ("Volumen general", juce::dontSendNotification);
 
     tempo.setEditable (true);
@@ -116,6 +139,23 @@ void TransportBar::refresh()
     if (! volume.isMouseButtonDown())
         volume.setValue (session.volumeDb(), juce::dontSendNotification);
 
+    const bool recording = session.isRecording();
+    recordButton.setToggleState (recording, juce::dontSendNotification);
+    recordButton.setButtonText (recording ? "Grabando" : "Grabar");
+    inputBox.setEnabled (! recording);
+    monitorButton.setEnabled (! recording);
+
+    // Cada segundo, por si se conecta o desconecta un microfono.
+    if (ticks++ % 30 == 0 && ! recording && ! inputBox.isPopupActive())
+        if (const auto names = session.inputNames(); names != inputs)
+        {
+            inputs = names;
+            inputBox.clear (juce::dontSendNotification);
+            inputBox.addItemList (names, 1);
+            inputBox.setSelectedItemIndex (juce::jlimit (0, juce::jmax (0, names.size() - 1), session.input()),
+                                           juce::dontSendNotification);
+        }
+
     const auto [left, right] = session.readOutputLevelsDb();
     meter.push (left, right);
 }
@@ -139,19 +179,27 @@ void TransportBar::resized()
     }
 
     audioButton.setBounds (top.removeFromRight (90));
+    top.removeFromLeft (12);
+    inputCaption.setBounds (top.removeFromLeft (64));
+    inputBox.setBounds (top.removeFromLeft (220));
+    top.removeFromLeft (10);
+    monitorButton.setBounds (top.removeFromLeft (120));
 
     playButton.setBounds (bottom.removeFromLeft (110));
     bottom.removeFromLeft (6);
-    stopButton.setBounds (bottom.removeFromLeft (80));
-    bottom.removeFromLeft (14);
-    time.setBounds (bottom.removeFromLeft (170));
-    bottom.removeFromLeft (14);
-    tempoCaption.setBounds (bottom.removeFromLeft (100));
-    tempo.setBounds (bottom.removeFromLeft (70));
+    stopButton.setBounds (bottom.removeFromLeft (70));
+    bottom.removeFromLeft (6);
+    recordButton.setBounds (bottom.removeFromLeft (90));
+    bottom.removeFromLeft (12);
+    time.setBounds (bottom.removeFromLeft (150));
+    bottom.removeFromLeft (12);
+    tempoCaption.setBounds (bottom.removeFromLeft (44));
+    tempo.setBounds (bottom.removeFromLeft (64));
     bottom.removeFromLeft (10);
-    metronomeButton.setBounds (bottom.removeFromLeft (110));
+    metronomeButton.setBounds (bottom.removeFromLeft (100));
 
     auto volumeArea = bottom.removeFromRight (juce::jmin (280, bottom.getWidth()));
+    volumeArea.removeFromLeft (8);
     volumeCaption.setBounds (top.removeFromRight (volumeArea.getWidth() + 10).removeFromLeft (130));
     meter.setBounds (volumeArea.removeFromRight (100).reduced (4, 8));
     volume.setBounds (volumeArea);

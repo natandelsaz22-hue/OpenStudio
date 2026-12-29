@@ -8,6 +8,7 @@ target_sources(OpenStudio PRIVATE
     shell/MainComponent.cpp
     shell/MainWindow.cpp
     transport/TransportBar.cpp
-    playlist/AudioView.cpp)
+    playlist/TrackHeader.cpp
+    playlist/Timeline.cpp)
 
 target_link_libraries(OpenStudio PRIVATE OpenStudioEngine)

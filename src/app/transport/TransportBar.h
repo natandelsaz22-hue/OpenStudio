@@ -11,7 +11,7 @@ class TransportBar : public juce::Component
 public:
     explicit TransportBar (Session&);
 
-    std::function<void()> onNew, onOpen, onSave, onAudioSettings;
+    std::function<void()> onNew, onOpen, onSave, onAudioSettings, onRecord;
 
     void togglePlay();
     void refresh();                 // se llama unas 30 veces por segundo
@@ -29,7 +29,12 @@ private:
     };
 
     Session& session;
-    juce::TextButton newButton, openButton, saveButton, playButton, stopButton, metronomeButton, audioButton;
+    juce::TextButton newButton, openButton, saveButton, playButton, stopButton, recordButton, metronomeButton, audioButton;
+    juce::ToggleButton monitorButton;
+    juce::ComboBox inputBox;
+    juce::Label inputCaption;
+    juce::StringArray inputs;
+    int ticks = 0;
     juce::Label time, tempoCaption, tempo, volumeCaption;
     juce::Slider volume;
     Meter meter;
