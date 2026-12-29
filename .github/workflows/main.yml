@@ -1,0 +1,55 @@
+name: Instalador de Windows
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Configurar
+        run: cmake -S . -B build -A x64
+
+      - name: Compilar
+        run: cmake --build build --config Release --parallel
+
+      - name: Pruebas del motor
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Crear instalador
+        shell: pwsh
+        run: |
+          function Find-Iscc {
+            Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup *\ISCC.exe", "$env:ProgramFiles\Inno Setup *\ISCC.exe" -ErrorAction SilentlyContinue |
+              Select-Object -First 1 -ExpandProperty FullName
+          }
+          if (-not (Find-Iscc)) { choco install innosetup -y --no-progress }
+          $iscc = Find-Iscc
+          if (-not $iscc) { throw "No se encontro Inno Setup" }
+          $version = [regex]::Match((Get-Content CMakeLists.txt -Raw), 'project\(OpenStudio VERSION ([0-9.]+)').Groups[1].Value
+          & $iscc "/DAppVersion=$version" installer\OpenStudio.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Instalar y comprobar el programa instalado
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem dist\OpenStudio-Setup-*.exe).FullName
+          $target = "$env:RUNNER_TEMP\OpenStudio"
+          $p = Start-Process $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/CURRENTUSER',"/DIR=$target" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "El instalador fallo con codigo $($p.ExitCode)" }
+          $report = "$env:RUNNER_TEMP\autocomprobacion.txt"
+          $p = Start-Process "$target\OpenStudio.exe" -ArgumentList '--self-test',"`"$report`"" -PassThru
+          if (-not $p.WaitForExit(180000)) { $p.Kill(); throw "La autocomprobacion no termino" }
+          if (Test-Path $report) { Get-Content $report }
+          if ($p.ExitCode -ne 0) { throw "La autocomprobacion fallo" }
+
+      - name: Guardar instalador
+        uses: actions/upload-artifact@v7
+        with:
+          name: OpenStudio-instalador
+          path: dist/OpenStudio-Setup-*.exe
+          if-no-files-found: error
