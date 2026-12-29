@@ -2,7 +2,8 @@
 add_library(OpenStudioEngine STATIC
     EngineHost.cpp
     ProjectService.cpp
-    SelfTest.cpp)
+    SelfTest.cpp
+    Session.cpp)
 
 target_include_directories(OpenStudioEngine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
@@ -27,6 +28,7 @@ target_compile_definitions(OpenStudioEngine
         JUCE_USE_CURL=0
         JUCE_MODAL_LOOPS_PERMITTED=1
         JUCE_STRICT_REFCOUNTEDPOINTER=1
+        JUCE_ASIO=1                 # controladores ASIO (solo tiene efecto en Windows)
         OPENSTUDIO_VERSION="${PROJECT_VERSION}"
     INTERFACE
         $<TARGET_PROPERTY:OpenStudioEngine,COMPILE_DEFINITIONS>)

@@ -47,6 +47,14 @@ jobs:
           if (Test-Path $report) { Get-Content $report }
           if ($p.ExitCode -ne 0) { throw "La autocomprobacion fallo" }
 
+      - name: Comprobar que la ventana se abre
+        shell: pwsh
+        run: |
+          $p = Start-Process "$env:RUNNER_TEMP\OpenStudio\OpenStudio.exe" -PassThru
+          Start-Sleep -Seconds 15
+          if ($p.HasExited) { throw "El programa se cerro solo con codigo $($p.ExitCode)" }
+          $p.Kill()
+
       - name: Guardar instalador
         uses: actions/upload-artifact@v7
         with:

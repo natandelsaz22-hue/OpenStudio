@@ -1,0 +1,42 @@
+#pragma once
+
+#include "../playlist/AudioView.h"
+#include "../transport/TransportBar.h"
+
+namespace openstudio
+{
+/** Contenido de la ventana: barra, zona de audio y linea de estado.
+    Gestiona los dialogos de archivos y avisa antes de perder cambios. */
+class MainComponent : public juce::Component,
+                      private juce::Timer
+{
+public:
+    explicit MainComponent (Session&);
+
+    void open (const juce::File&);
+    /** Ejecuta `then` cuando no haya cambios que perder (guardando si el usuario quiere). */
+    void confirmDiscard (std::function<void()> then);
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    bool keyPressed (const juce::KeyPress&) override;
+
+private:
+    void timerCallback() override;
+    void save (std::function<void()> then = nullptr);
+    void chooseProject();
+    void chooseAudio();
+    void import (const juce::File&);
+    void showAudioSettings();
+    void report (const juce::Result&);
+
+    Session& session;
+    TransportBar bar { session };
+    AudioView view { session };
+    juce::Label status;
+    juce::TooltipWindow tooltips { this };
+    std::unique_ptr<juce::FileChooser> chooser;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainComponent)
+};
+}
