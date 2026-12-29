@@ -4,8 +4,8 @@
 - [x] Arquitectura y estructura
 - [x] Motor: crear, guardar, abrir y exportar (probado en Linux)
 - [x] Ventana mínima (probada en Linux)
-- [ ] Compilación en Windows sin errores
-- [ ] Instalador generado y comprobado por GitHub
+- [x] Compilación en Windows sin errores
+- [x] Instalador generado y comprobado por GitHub
 - [ ] Instalado y abierto en tu PC
 
 No se pasa a la Fase 2 hasta marcar las tres últimas.
