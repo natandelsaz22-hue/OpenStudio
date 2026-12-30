@@ -41,6 +41,10 @@ void Session::adopt (std::unique_ptr<te::Edit> next)
     edit = std::move (next);
     armed = {};
 
+    // Suelta los audios del proyecto anterior: Windows no deja mover ni renombrar su carpeta
+    // mientras sigan abiertos.
+    host.engine().getAudioFileManager().releaseAllFiles();
+
     if (edit != nullptr)
     {
         edit->ensureNumberOfAudioTracks (1);

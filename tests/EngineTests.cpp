@@ -299,7 +299,18 @@ namespace
         const auto moved = dir.getChildFile ("movido");
         moved.createDirectory();
         project.moveFileTo (moved.getChildFile (project.getFileName()));
-        media.moveFileTo (moved.getChildFile (media.getFileName()));
+        // En Windows la carpeta no se puede mover mientras quede abierto algun audio de dentro.
+        bool mediaMoved = false;
+
+        for (int attempt = 0; attempt < 50 && ! mediaMoved; ++attempt)
+        {
+            mediaMoved = media.moveFileTo (moved.getChildFile (media.getFileName()));
+
+            if (! mediaMoved)
+                pump (100);
+        }
+
+        check (mediaMoved, "los audios del proyecto cerrado quedan libres para moverlos");
         tone.deleteFile();
 
         const auto reopened = session.openProject (moved.getChildFile (project.getFileName()));
