@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../pianoroll/PianoRoll.h"
 #include "../playlist/Timeline.h"
 #include "../transport/TransportBar.h"
 
@@ -20,6 +21,7 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
+    bool keyStateChanged (bool isKeyDown) override;
 
 private:
     void timerCallback() override;
@@ -30,11 +32,19 @@ private:
     void toggleRecord();
     void updateEditButtons();
     void showAudioSettings();
+    void chooseInstrument();
+    void openPianoRoll (juce::uint64 clip);
+    void closePianoRoll();
+    void releaseKeys();
     void report (const juce::Result&);
 
     Session& session;
     TransportBar bar { session };
     Timeline timeline { session };
+    PianoRoll pianoRoll { session };
+    juce::TextButton instrumentButton, keysButton;
+    std::map<char, std::pair<int, int>> heldKeys;      // tecla -> pista y nota que suena
+    int octave = 4;
     juce::TextButton addTrackButton, importButton, splitButton, duplicateButton, deleteButton,
                      undoButton, redoButton, snapButton, zoomOutButton, zoomInButton;
     double lastPosition = 0.0;

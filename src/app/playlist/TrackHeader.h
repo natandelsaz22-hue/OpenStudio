@@ -5,7 +5,7 @@
 
 namespace openstudio
 {
-/** Controles de una pista: nombre, silenciar, solo, grabar aqui, volumen y borrar. */
+/** Controles de una pista: nombre, silenciar, solo, grabar aqui, instrumento, volumen y borrar. */
 class TrackHeader : public juce::Component
 {
 public:
@@ -22,6 +22,7 @@ private:
     juce::Label name;
     juce::TextButton mute { "M" }, solo { "S" }, arm { "R" }, remove { "X" };
     juce::Slider volume;
+    juce::ComboBox instrument;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (TrackHeader)
 };

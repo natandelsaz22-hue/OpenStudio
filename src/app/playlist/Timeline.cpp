@@ -9,7 +9,13 @@ namespace
         return std::equal (a.begin(), a.end(), b.begin(), b.end(), [] (const ClipInfo& x, const ClipInfo& y)
         {
             return x.id == y.id && x.track == y.track && juce::exactlyEqual (x.start, y.start)
-                    && juce::exactlyEqual (x.end, y.end) && juce::exactlyEqual (x.offset, y.offset) && x.file == y.file;
+                    && juce::exactlyEqual (x.end, y.end) && juce::exactlyEqual (x.offset, y.offset) && x.file == y.file
+                    && std::equal (x.notes.begin(), x.notes.end(), y.notes.begin(), y.notes.end(),
+                                   [] (const NoteInfo& a1, const NoteInfo& b1)
+                                   {
+                                       return a1.pitch == b1.pitch && juce::exactlyEqual (a1.start, b1.start)
+                                               && juce::exactlyEqual (a1.length, b1.length);
+                                   });
         });
     }
 }
@@ -246,19 +252,42 @@ void Timeline::paint (juce::Graphics& g)
 
             auto wave = box.toNearestInt().reduced (1, 2);
             const auto title = wave.removeFromTop (15);
-            const auto visible = wave.getIntersection (lanes);
-            auto& thumbnail = thumbnailFor (c.file);
             g.setColour (juce::Colours::white.withAlpha (0.8f));
 
-            if (thumbnail.getTotalLength() > 0.0 && ! visible.isEmpty())
-                thumbnail.drawChannels (g, visible,
-                                        c.offset + (visible.getX() - box.getX()) / pixelsPerSecond,
-                                        c.offset + (visible.getRight() - box.getX()) / pixelsPerSecond, 1.0f);
+            if (c.midi)
+            {
+                juce::Graphics::ScopedSaveState inside (g);
+                g.reduceClipRegion (wave);
+                int low = 127, high = 0;
 
-            g.setColour (c.file.existsAsFile() ? juce::Colours::white : theme::danger);
+                for (auto& n : c.notes)
+                {
+                    low = juce::jmin (low, n.pitch);
+                    high = juce::jmax (high, n.pitch);
+                }
+
+                const auto rows = (float) juce::jmax (12, high - low + 1);
+
+                for (auto& n : c.notes)
+                    g.fillRect (box.getX() + (float) (n.start * beat * pixelsPerSecond),
+                                (float) wave.getY() + (float) (high - n.pitch) * (float) (wave.getHeight() - 3) / rows,
+                                juce::jmax (2.0f, (float) (n.length * beat * pixelsPerSecond) - 1.0f), 3.0f);
+            }
+            else
+            {
+                const auto visible = wave.getIntersection (lanes);
+                auto& thumbnail = thumbnailFor (c.file);
+
+                if (thumbnail.getTotalLength() > 0.0 && ! visible.isEmpty())
+                    thumbnail.drawChannels (g, visible,
+                                            c.offset + (visible.getX() - box.getX()) / pixelsPerSecond,
+                                            c.offset + (visible.getRight() - box.getX()) / pixelsPerSecond, 1.0f);
+            }
+
+            const bool missing = ! c.midi && ! c.file.existsAsFile();
+            g.setColour (missing ? theme::danger : juce::Colours::white);
             g.setFont (juce::Font (juce::FontOptions (12.0f)));
-            g.drawText (c.file.existsAsFile() ? c.name : "Falta: " + c.name, title.reduced (4, 0),
-                        juce::Justification::centredLeft);
+            g.drawText (missing ? "Falta: " + c.name : c.name, title.reduced (4, 0), juce::Justification::centredLeft);
 
             g.setColour (c.id == selected ? theme::accent : juce::Colours::black.withAlpha (0.6f));
             g.drawRoundedRectangle (box, 4.0f, c.id == selected ? 2.0f : 1.0f);
@@ -278,7 +307,7 @@ void Timeline::paint (juce::Graphics& g)
             g.setColour (theme::dimText);
             g.setFont (juce::Font (juce::FontOptions (17.0f)));
             g.drawFittedText (juce::String::fromUTF8 ("Arrastra aquí un archivo de audio, pulsa «Importar audio»\n"
-                                                      "o pulsa «Grabar»"),
+                                                      "o pulsa «Grabar». Para componer, pulsa «+ Instrumento»."),
                               lanes, juce::Justification::centred, 3);
         }
     }
@@ -351,6 +380,10 @@ void Timeline::mouseDrag (const juce::MouseEvent& e)
         preview.start = snapped (original.start + delta);
         preview.end = preview.start + (original.end - original.start);
         preview.track = juce::jlimit (0, session.numTracks() - 1, trackAt (e.position.y));
+
+        // Las notas solo van a pistas de instrumento y el audio a pistas de audio.
+        if ((session.trackInstrument (preview.track) >= 0) != original.midi)
+            preview.track = original.track;
     }
     else if (drag == Drag::trimStart)
     {
@@ -360,7 +393,7 @@ void Timeline::mouseDrag (const juce::MouseEvent& e)
     }
     else
     {
-        const auto length = thumbnailFor (original.file).getTotalLength();
+        const auto length = original.midi ? 0.0 : thumbnailFor (original.file).getTotalLength();
         preview.end = juce::jmax (preview.start + Session::minClipSeconds, snapped (original.end + delta));
 
         if (length > 0.0)
@@ -384,6 +417,36 @@ void Timeline::mouseUp (const juce::MouseEvent& e)
     drag = Drag::none;
     refresh();
     repaint();
+}
+
+void Timeline::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    if (recording || ! laneArea().toFloat().contains (e.position))
+        return;
+
+    drag = Drag::none;
+    juce::uint64 opened = 0;
+
+    if (const auto* c = clipAt (e.position))
+    {
+        if (c->midi)
+            opened = c->id;
+    }
+    else if (const auto row = trackAt (e.position.y); row < session.numTracks() && session.trackInstrument (row) >= 0)
+    {
+        // En un hueco de una pista de instrumento: un clip nuevo de un compas.
+        const auto bar = session.beatSeconds() * 4.0;
+        opened = session.createMidiClip (row, std::floor (secondsFor (e.position.x) / bar) * bar, bar);
+    }
+
+    if (opened != 0)
+    {
+        selected = opened;
+        refresh();
+
+        if (onOpenClip)
+            onOpenClip (opened);
+    }
 }
 
 void Timeline::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)

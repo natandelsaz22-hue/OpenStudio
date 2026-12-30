@@ -38,6 +38,16 @@ TrackHeader::TrackHeader (Session& s, int trackIndex) : session (s), index (trac
     volume.onValueChange = [this] { session.setTrackVolumeDb (index, (float) volume.getValue()); };
     addAndMakeVisible (volume);
 
+    instrument.addItemList (InstrumentPlugin::names(), 1);
+    instrument.setTooltip ("Instrumento de la pista");
+    instrument.setWantsKeyboardFocus (false);
+    instrument.onChange = [this]
+    {
+        session.setTrackInstrument (index, (InstrumentPlugin::Kind) (instrument.getSelectedId() - 1));
+        refresh();
+    };
+    addChildComponent (instrument);
+
     refresh();
 }
 
@@ -50,6 +60,13 @@ void TrackHeader::refresh()
     solo.setToggleState (session.trackSolo (index), juce::dontSendNotification);
     arm.setToggleState (session.armedTrack() == index, juce::dontSendNotification);
     arm.setEnabled (! session.isRecording());
+
+    const auto kind = session.trackInstrument (index);
+    instrument.setVisible (kind >= 0);
+    instrument.setEnabled (! session.isRecording());
+
+    if (kind >= 0 && ! instrument.isPopupActive())
+        instrument.setSelectedId (kind + 1, juce::dontSendNotification);
     remove.setEnabled (session.numTracks() > 1 && ! session.isRecording());
 
     if (! volume.isMouseButtonDown())
@@ -77,6 +94,8 @@ void TrackHeader::resized()
         b->setBounds (row.removeFromLeft (30));
         row.removeFromLeft (4);
     }
+
+    instrument.setBounds (row);
 
     area.removeFromTop (3);
     volume.setBounds (area);

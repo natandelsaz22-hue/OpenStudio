@@ -7,6 +7,9 @@ namespace
     juce::String text (const char* utf8)    { return juce::String::fromUTF8 (utf8); }
 
     juce::File documents()    { return juce::File::getSpecialLocation (juce::File::userMusicDirectory); }
+
+    // Fila de letras del teclado del ordenador como teclas de piano, desde Do.
+    const juce::String pianoKeys ("AWSEDFTGYHUJK");
 }
 
 MainComponent::MainComponent (Session& s) : session (s)
@@ -18,6 +21,9 @@ MainComponent::MainComponent (Session& s) : session (s)
     bar.onAudioSettings = [this] { showAudioSettings(); };
     timeline.onFileDropped = [this] (juce::File f, int track, double seconds) { import (f, track, seconds); };
 
+    timeline.onOpenClip = [this] (juce::uint64 clip) { openPianoRoll (clip); };
+    pianoRoll.onClose = [this] { closePianoRoll(); };
+
     auto setup = [this] (juce::TextButton& button, const char* label, const char* help, std::function<void()> action)
     {
         button.setButtonText (text (label));
@@ -27,7 +33,13 @@ MainComponent::MainComponent (Session& s) : session (s)
         addAndMakeVisible (button);
     };
 
-    setup (addTrackButton, "+ Pista", "Añadir una pista", [this] { session.addTrack(); });
+    setup (addTrackButton, "+ Pista", "Añadir una pista de audio", [this] { session.addTrack(); });
+    setup (instrumentButton, "+ Instrumento", "Añadir una pista con un instrumento virtual", [this] { chooseInstrument(); });
+    setup (keysButton, "Teclado", "Tocar con el ordenador: A W S E D F T G Y H U J K; Z y X cambian de octava",
+           [this] { releaseKeys(); });
+    keysButton.setClickingTogglesState (true);
+    keysButton.setColour (juce::TextButton::buttonOnColourId, theme::good);
+    keysButton.setColour (juce::TextButton::textColourOnId, juce::Colours::black);
     setup (importButton, "Importar audio", "Añade un audio en la pista marcada con R, donde está el cursor",
            [this] { chooseAudio(); });
     setup (splitButton, "Dividir", "Corta el clip elegido por el cursor (tecla S)", [this] { timeline.splitSelected(); });
@@ -49,6 +61,7 @@ MainComponent::MainComponent (Session& s) : session (s)
     addAndMakeVisible (bar);
     addAndMakeVisible (timeline);
     addAndMakeVisible (status);
+    addChildComponent (pianoRoll);
 
     setWantsKeyboardFocus (true);
     setSize (1180, 680);
@@ -70,6 +83,11 @@ void MainComponent::timerCallback()
 
     bar.refresh();
     timeline.refresh();
+
+    if (pianoRoll.isVisible())
+        pianoRoll.refresh();
+
+    session.connectMidiKeyboards();
     updateEditButtons();
 
     auto& devices = session.engine().getDeviceManager().deviceManager;
@@ -109,23 +127,123 @@ void MainComponent::resized()
         tools.removeFromLeft (gap);
     };
 
-    place (addTrackButton, 80);
-    place (importButton, 130, 20);
-    place (splitButton, 72);
-    place (duplicateButton, 82);
-    place (deleteButton, 68, 20);
-    place (undoButton, 86);
-    place (redoButton, 80);
-    zoomInButton.setBounds (tools.removeFromRight (32));
-    tools.removeFromRight (4);
-    zoomOutButton.setBounds (tools.removeFromRight (32));
-    tools.removeFromRight (16);
-    snapButton.setBounds (tools.removeFromRight (130));
+    place (addTrackButton, 70);
+    place (instrumentButton, 112);
+    place (importButton, 115, 14);
+    place (splitButton, 66, 4);
+    place (duplicateButton, 76, 4);
+    place (deleteButton, 62, 14);
+    place (undoButton, 78, 4);
+    place (redoButton, 72);
+    zoomInButton.setBounds (tools.removeFromRight (28));
+    tools.removeFromRight (3);
+    zoomOutButton.setBounds (tools.removeFromRight (28));
+    tools.removeFromRight (8);
+    snapButton.setBounds (tools.removeFromRight (118));
+    tools.removeFromRight (6);
+    keysButton.setBounds (tools.removeFromRight (76));
+
+    if (pianoRoll.isVisible())
+        pianoRoll.setBounds (area.removeFromBottom (juce::jmin (330, area.getHeight() * 6 / 10)));
+
     timeline.setBounds (area);
+}
+
+void MainComponent::chooseInstrument()
+{
+    juce::PopupMenu menu;
+    const auto names = InstrumentPlugin::names();
+
+    for (int i = 0; i < names.size(); ++i)
+        menu.addItem (i + 1, names[i]);
+
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (instrumentButton),
+                        [safe = juce::Component::SafePointer<MainComponent> (this)] (int chosen)
+                        {
+                            if (safe != nullptr && chosen > 0)
+                                safe->session.addInstrumentTrack ((InstrumentPlugin::Kind) (chosen - 1));
+                        });
+}
+
+void MainComponent::openPianoRoll (juce::uint64 clip)
+{
+    pianoRoll.setVisible (true);
+    resized();
+    pianoRoll.open (clip);
+}
+
+void MainComponent::closePianoRoll()
+{
+    pianoRoll.setVisible (false);
+    resized();
+}
+
+void MainComponent::releaseKeys()
+{
+    for (auto& [key, sounding] : heldKeys)
+        session.releaseNote (sounding.first, sounding.second);
+
+    heldKeys.clear();
+}
+
+bool MainComponent::keyStateChanged (bool)
+{
+    if (! keysButton.getToggleState())
+        return false;
+
+    const auto modifiers = juce::ModifierKeys::getCurrentModifiers();
+    const auto track = session.armedTrack();
+    const bool drums = session.trackInstrument (track) == InstrumentPlugin::drums;
+    bool used = false;
+
+    for (int i = 0; i < pianoKeys.length(); ++i)
+    {
+        const auto key = (char) pianoKeys[i];
+        const bool down = juce::KeyPress::isKeyCurrentlyDown (key) && ! modifiers.isCommandDown();
+        const bool sounding = heldKeys.count (key) > 0;
+
+        if (down && ! sounding)
+        {
+            // En la bateria, las teclas recorren los golpes del bombo al platillo.
+            const auto& kit = InstrumentPlugin::drumNotes();
+
+            if (drums && i >= (int) kit.size())
+                continue;
+
+            const auto pitch = drums ? kit[kit.size() - 1 - (size_t) i].first : 12 * (octave + 1) + i;
+            session.playNote (track, pitch);
+            heldKeys[key] = { track, pitch };
+            used = true;
+        }
+        else if (! down && sounding)
+        {
+            session.releaseNote (heldKeys[key].first, heldKeys[key].second);
+            heldKeys.erase (key);
+            used = true;
+        }
+    }
+
+    return used;
 }
 
 bool MainComponent::keyPressed (const juce::KeyPress& key)
 {
+    // Con el teclado musical activado, sus letras tocan notas en vez de ser atajos.
+    if (keysButton.getToggleState() && ! key.getModifiers().isCommandDown())
+    {
+        const auto letter = juce::CharacterFunctions::toUpperCase ((juce::juce_wchar) key.getKeyCode());
+
+        if (letter == 'Z' || letter == 'X')
+        {
+            releaseKeys();
+            octave = juce::jlimit (1, 7, octave + (letter == 'X' ? 1 : -1));
+            return true;
+        }
+
+        if (pianoKeys.containsChar (letter))
+            return true;
+    }
+
     if (key == juce::KeyPress::spaceKey)                                      { bar.togglePlay(); return true; }
     if (key == juce::KeyPress ('s', juce::ModifierKeys::commandModifier, 0))  { bar.onSave();     return true; }
     if (key == juce::KeyPress ('o', juce::ModifierKeys::commandModifier, 0))  { bar.onOpen();     return true; }
@@ -135,7 +253,14 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
 
     if (key == juce::KeyPress ('r', 0, 0))                                                      { toggleRecord(); return true; }
     if (key == juce::KeyPress ('s', 0, 0))                                                      { timeline.splitSelected(); return true; }
-    if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey)                { timeline.deleteSelected(); return true; }
+    if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey)
+    {
+        // Con el editor de notas abierto, primero se borra la nota elegida.
+        if (! (pianoRoll.isVisible() && pianoRoll.deleteSelected()))
+            timeline.deleteSelected();
+
+        return true;
+    }
     if (key == juce::KeyPress ('d', command, 0))                                                { timeline.duplicateSelected(); return true; }
     if (key == juce::KeyPress ('z', command, 0))                                                { session.undo(); return true; }
     if (key == juce::KeyPress ('y', command, 0)
@@ -171,7 +296,7 @@ void MainComponent::updateEditButtons()
     duplicateButton.setEnabled (selected);
     deleteButton.setEnabled (selected);
 
-    for (auto* b : { &addTrackButton, &importButton, &undoButton, &redoButton })
+    for (auto* b : { &addTrackButton, &instrumentButton, &importButton, &undoButton, &redoButton })
         b->setEnabled (! recording);
 }
 
@@ -190,7 +315,8 @@ void MainComponent::toggleRecord()
             });
     };
 
-    if (session.projectFile() != juce::File())
+    // Grabar notas no crea archivos, asi que no hace falta haber guardado.
+    if (session.projectFile() != juce::File() || session.trackInstrument (session.armedTrack()) >= 0)
         return start();
 
     // Las grabaciones se guardan junto al proyecto, asi que hace falta uno.

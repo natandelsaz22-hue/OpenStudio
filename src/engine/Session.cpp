@@ -13,6 +13,38 @@ namespace
     te::TimePosition at (double seconds)    { return te::TimePosition::fromSeconds (seconds); }
 }
 
+struct Session::MidiKeyboards : public te::PhysicalMidiInputDevice::Listener
+{
+    explicit MidiKeyboards (Session& s) : session (&s) {}
+
+    ~MidiKeyboards() override
+    {
+        for (auto& device : devices)
+            device->removeListener (this);
+    }
+
+    // Llega por el hilo MIDI: se pasa al de la interfaz, que es el unico que usa Session.
+    void handleIncomingMidiMessage (const juce::MidiMessage& message) override
+    {
+        if (! message.isNoteOnOrOff())
+            return;
+
+        juce::MessageManager::callAsync ([weak = session, message]
+        {
+            if (auto* s = weak.get())
+            {
+                if (message.isNoteOn())
+                    s->playNote (s->armedTrack(), message.getNoteNumber(), message.getVelocity());
+                else
+                    s->releaseNote (s->armedTrack(), message.getNoteNumber());
+            }
+        });
+    }
+
+    juce::WeakReference<Session> session;
+    std::vector<std::shared_ptr<te::PhysicalMidiInputDevice>> devices;
+};
+
 Session::Session (EngineHost& h) : host (h), projects (h)
 {
     newProject();
@@ -20,6 +52,7 @@ Session::Session (EngineHost& h) : host (h), projects (h)
 
 Session::~Session()
 {
+    keyboards.reset();
     adopt (nullptr);
 }
 
@@ -37,6 +70,8 @@ void Session::adopt (std::unique_ptr<te::Edit> next)
 
     meter.reset();
     starting = false;
+    recordingNotes = false;
+    played.clear();
     inputsReady = false;                       // el proyecto nuevo se prepara al listar entradas
     edit = std::move (next);
     armed = {};
@@ -76,7 +111,7 @@ juce::Result Session::openProject (const juce::File& source)
     juce::StringArray missing;
 
     for (const auto& c : clips())
-        if (! c.file.existsAsFile())
+        if (! c.midi && ! c.file.existsAsFile())
             missing.addIfNotAlreadyThere (c.file.getFullPathName());
 
     if (! missing.isEmpty())
@@ -129,7 +164,7 @@ juce::Result Session::saveProject (const juce::File& target)
         }
 
         // Ruta relativa: la carpeta del proyecto se puede mover entera.
-        clip (info.id)->getSourceFileReference().setToFile (copy, te::SourceFileReference::PathStyle::alwaysRelative, false);
+        dynamic_cast<te::AudioClipBase*> (clip (info.id))->getSourceFileReference().setToFile (copy, te::SourceFileReference::PathStyle::alwaysRelative, false);
     }
 
     const auto result = projects.save (*edit, target);
@@ -276,26 +311,231 @@ std::vector<ClipInfo> Session::clips() const
 
     for (int i = 0; i < tracks.size(); ++i)
         for (auto* c : tracks[i]->getClips())
+        {
+            const auto position = c->getPosition();
+            ClipInfo info { c->itemID.getRawID(), i, position.getStart().inSeconds(), position.getEnd().inSeconds(),
+                            position.getOffset().inSeconds(), c->getName(), {}, false, {} };
+
             if (auto* wave = dynamic_cast<te::WaveAudioClip*> (c))
             {
-                const auto position = wave->getPosition();
-                result.push_back ({ wave->itemID.getRawID(), i,
-                                    position.getStart().inSeconds(), position.getEnd().inSeconds(),
-                                    position.getOffset().inSeconds(),
-                                    wave->getName(), wave->getSourceFileReference().getFile() });
+                info.file = wave->getSourceFileReference().getFile();
             }
+            else if (auto* midi = dynamic_cast<te::MidiClip*> (c))
+            {
+                info.midi = true;
+                const auto offset = midi->getOffsetInBeats().inBeats();
+                const auto length = position.getLength().inSeconds() / beatSeconds();
+
+                // Solo las notas que empiezan dentro del clip: las demas no suenan.
+                for (auto* n : midi->getSequence().getNotes())
+                    if (const auto start = n->getStartBeat().inBeats() - offset; start > -0.001 && start < length - 0.001)
+                        info.notes.push_back ({ (juce::uint64) (juce::pointer_sized_uint) n, n->getNoteNumber(),
+                                                start, n->getLengthBeats().inBeats(), n->getVelocity() });
+            }
+            else
+            {
+                continue;
+            }
+
+            result.push_back (std::move (info));
+        }
 
     return result;
 }
 
-te::WaveAudioClip* Session::clip (juce::uint64 id) const
+te::Clip* Session::clip (juce::uint64 id) const
 {
     for (auto* t : te::getAudioTracks (*edit))
         for (auto* c : t->getClips())
             if (c->itemID.getRawID() == id)
-                return dynamic_cast<te::WaveAudioClip*> (c);
+                return c;
 
     return nullptr;
+}
+
+te::MidiClip* Session::midiClip (juce::uint64 id) const    { return dynamic_cast<te::MidiClip*> (clip (id)); }
+
+te::MidiNote* Session::noteIn (te::MidiClip& c, juce::uint64 id) const
+{
+    for (auto* n : c.getSequence().getNotes())
+        if ((juce::uint64) (juce::pointer_sized_uint) n == id)
+            return n;
+
+    return nullptr;
+}
+
+//==============================================================================
+InstrumentPlugin* Session::instrumentOn (int index) const
+{
+    if (auto* t = track (index))
+        return t->pluginList.findFirstPluginOfType<InstrumentPlugin>();
+
+    return nullptr;
+}
+
+int Session::trackInstrument (int index) const
+{
+    auto* plugin = instrumentOn (index);
+    return plugin != nullptr ? (int) plugin->kind() : -1;
+}
+
+void Session::addInstrumentTrack (InstrumentPlugin::Kind kind)
+{
+    if (isRecording())
+        return;
+
+    beginChange();
+    const auto index = numTracks();
+    edit->ensureNumberOfAudioTracks (index + 1);
+    auto* t = track (index);
+    auto plugin = edit->getPluginCache().createNewPlugin (InstrumentPlugin::xmlTypeName, {});
+
+    if (t == nullptr || plugin == nullptr)
+        return;
+
+    t->pluginList.insertPlugin (plugin, 0, nullptr);
+    dynamic_cast<InstrumentPlugin&> (*plugin).setKind (kind);
+
+    juce::StringArray used;
+
+    for (int i = 0; i < index; ++i)
+        used.add (trackName (i));
+
+    const auto base = InstrumentPlugin::names()[(int) kind];
+    auto name = base;
+
+    for (int number = 2; used.contains (name); ++number)
+        name = base + " " + juce::String (number);
+
+    t->setName (name);
+    setArmedTrack (index);
+}
+
+void Session::setTrackInstrument (int index, InstrumentPlugin::Kind kind)
+{
+    if (auto* plugin = instrumentOn (index); plugin != nullptr && plugin->kind() != kind && ! isRecording())
+    {
+        beginChange();
+        plugin->setKind (kind);
+    }
+}
+
+void Session::playNote (int index, int pitch, int velocity)
+{
+    auto* t = track (index);
+
+    if (t == nullptr || instrumentOn (index) == nullptr || pitch < 0 || pitch > 127)
+        return;
+
+    edit->getTransport().ensureContextAllocated();
+    t->injectLiveMidiMessage (juce::MidiMessage::noteOn (1, pitch, (juce::uint8) juce::jlimit (1, 127, velocity)), {});
+
+    if (recordingNotes && index == armedTrack())
+        played.push_back ({ pitch, velocity, positionSeconds(), -1.0 });
+}
+
+void Session::releaseNote (int index, int pitch)
+{
+    auto* t = track (index);
+
+    if (t == nullptr || instrumentOn (index) == nullptr || pitch < 0 || pitch > 127)
+        return;
+
+    t->injectLiveMidiMessage (juce::MidiMessage::noteOff (1, pitch), {});
+
+    for (auto& n : played)
+        if (n.pitch == pitch && n.end < 0.0 && index == armedTrack())
+            n.end = positionSeconds();
+}
+
+void Session::connectMidiKeyboards()
+{
+    if (keyboards == nullptr)
+        keyboards = std::make_unique<MidiKeyboards> (*this);
+
+    for (const auto& device : host.engine().getDeviceManager().getMidiInDevices())
+        if (auto physical = std::dynamic_pointer_cast<te::PhysicalMidiInputDevice> (device))
+            if (std::find (keyboards->devices.begin(), keyboards->devices.end(), physical) == keyboards->devices.end())
+            {
+                physical->addListener (keyboards.get());
+                keyboards->devices.push_back (physical);
+            }
+}
+
+juce::uint64 Session::createMidiClip (int index, double startSeconds, double length)
+{
+    auto* t = track (index);
+
+    if (t == nullptr || instrumentOn (index) == nullptr)
+        return 0;
+
+    beginChange();
+    startSeconds = juce::jmax (0.0, startSeconds);
+    length = juce::jmax (length, minClipSeconds);
+    auto added = t->insertMIDIClip (trackName (index), { at (startSeconds), at (startSeconds + length) }, nullptr);
+    return added != nullptr ? added->itemID.getRawID() : 0;
+}
+
+void Session::addNote (juce::uint64 id, int pitch, double startBeat, double lengthBeats, int velocity)
+{
+    if (auto* c = midiClip (id))
+    {
+        beginChange();
+        c->getSequence().addNote (juce::jlimit (0, 127, pitch),
+                                  te::BeatPosition::fromBeats (juce::jmax (0.0, startBeat) + c->getOffsetInBeats().inBeats()),
+                                  te::BeatDuration::fromBeats (juce::jmax (0.0625, lengthBeats)),
+                                  juce::jlimit (1, 127, velocity), 0, &edit->getUndoManager());
+    }
+}
+
+void Session::changeNote (juce::uint64 id, juce::uint64 noteID, int pitch, double startBeat, double lengthBeats, int velocity)
+{
+    if (auto* c = midiClip (id))
+        if (auto* n = noteIn (*c, noteID))
+        {
+            beginChange();
+            auto* um = &edit->getUndoManager();
+            n->setNoteNumber (juce::jlimit (0, 127, pitch), um);
+            n->setStartAndLength (te::BeatPosition::fromBeats (juce::jmax (0.0, startBeat) + c->getOffsetInBeats().inBeats()),
+                                  te::BeatDuration::fromBeats (juce::jmax (0.0625, lengthBeats)), um);
+            n->setVelocity (juce::jlimit (1, 127, velocity), um);
+        }
+}
+
+void Session::removeNote (juce::uint64 id, juce::uint64 noteID)
+{
+    if (auto* c = midiClip (id))
+        if (auto* n = noteIn (*c, noteID))
+        {
+            beginChange();
+            c->getSequence().removeNote (*n, &edit->getUndoManager());
+        }
+}
+
+void Session::finishNoteRecording()
+{
+    recordingNotes = false;
+    const auto end = positionSeconds();
+    const auto notes = std::exchange (played, {});
+
+    if (notes.empty())
+        return;
+
+    // El clip cubre compases enteros desde donde se empezo a grabar.
+    const auto bar = beatSeconds() * 4.0;
+    const auto start = std::floor (recordStart / bar + 0.001) * bar;
+    const auto stop = std::ceil (juce::jmax (end, start + bar) / bar - 0.001) * bar;
+    const auto id = createMidiClip (armedTrack(), start, stop - start);
+
+    if (auto* c = midiClip (id))
+        for (const auto& n : notes)
+        {
+            const auto from = juce::jmax (0.0, (n.start - start) / beatSeconds());
+            const auto to = ((n.end < 0.0 ? end : n.end) - start) / beatSeconds();
+            c->getSequence().addNote (n.pitch, te::BeatPosition::fromBeats (from),
+                                      te::BeatDuration::fromBeats (juce::jmax (0.0625, to - from)),
+                                      juce::jlimit (1, 127, n.velocity), 0, &edit->getUndoManager());
+        }
 }
 
 juce::Result Session::importAudio (const juce::File& source, int trackIndex, double startSeconds)
@@ -309,6 +549,9 @@ juce::Result Session::importAudio (const juce::File& source, int trackIndex, dou
 
     if (t == nullptr)
         return juce::Result::fail ("La pista no existe.");
+
+    if (instrumentOn (trackIndex) != nullptr)
+        return juce::Result::fail (juce::String::fromUTF8 ("Esa pista es de un instrumento. Marca con R una pista de audio."));
 
     beginChange();
     startSeconds = juce::jmax (0.0, startSeconds);
@@ -334,8 +577,9 @@ void Session::moveClip (juce::uint64 id, double newStart, int newTrack)
         return;
 
     beginChange();
+    const bool sameKind = (instrumentOn (newTrack) != nullptr) == (midiClip (id) != nullptr);
 
-    if (c->getClipTrack() != destination)
+    if (sameKind && c->getClipTrack() != destination)
         c->moveTo (*destination);
 
     c->setStart (at (juce::jmax (0.0, newStart)), false, true);
@@ -351,7 +595,10 @@ void Session::trimClip (juce::uint64 id, double newStart, double newEnd)
     const auto position = c->getPosition();
     const auto oldStart = position.getStart().inSeconds();
     const auto offset = position.getOffset().inSeconds();
-    const auto sourceLength = te::AudioFile (host.engine(), c->getSourceFileReference().getFile()).getLength();
+    // Las notas no tienen un archivo que limite la duracion.
+    const auto sourceLength = midiClip (id) != nullptr
+                                  ? 0.0
+                                  : te::AudioFile (host.engine(), c->getSourceFileReference().getFile()).getLength();
 
     // No se puede destapar audio anterior al principio del archivo ni posterior a su final.
     newStart = juce::jmax (newStart, oldStart - offset, 0.0);
@@ -391,6 +638,22 @@ void Session::duplicateClip (juce::uint64 id)
     const auto position = c->getPosition();
     const auto length = position.getLength().inSeconds();
     const auto start = position.getEnd().inSeconds();
+
+    if (auto* original = midiClip (id))
+    {
+        auto* owner = dynamic_cast<te::AudioTrack*> (original->getClipTrack());
+
+        if (auto copy = owner->insertMIDIClip (original->getName(), { at (start), at (start + length) }, nullptr))
+        {
+            copy->setPosition ({ { at (start), at (start + length) }, position.getOffset() });
+
+            for (auto* n : original->getSequence().getNotes())
+                copy->getSequence().addNote (*n, &edit->getUndoManager());
+        }
+
+        return;
+    }
+
     const auto source = c->getSourceFileReference().getFile();
     const bool relative = file != juce::File() && source.isAChildOf (mediaFolder());
 
@@ -517,6 +780,17 @@ juce::Result Session::armInput()
     auto* wave = dm.getWaveInDevice (juce::jmin (inputIndex, dm.getNumWaveInDevices() - 1));
     auto* destination = track (armedTrack());
 
+    // Una pista de instrumento no graba del microfono: se desconectan las entradas de audio.
+    if (instrumentOn (armedTrack()) != nullptr)
+    {
+        for (auto* instance : edit->getAllInputDevices())
+            for (const auto targetID : instance->getTargets())
+                if (auto removed = instance->removeTarget (targetID, nullptr); removed.failed())
+                    return removed;
+
+        return juce::Result::ok();
+    }
+
     if (wave == nullptr || destination == nullptr)
         return juce::Result::fail (juce::String::fromUTF8 ("No hay ninguna entrada de audio. Conecta un microfono y revisa «Audio...»."));
 
@@ -572,6 +846,16 @@ void Session::startRecording (std::function<void (juce::Result)> done)
     if (isRecording() || starting)
         return done (juce::Result::ok());
 
+    if (instrumentOn (armedTrack()) != nullptr)
+    {
+        // Se graban las notas que se toquen; no necesita archivos ni proyecto guardado.
+        recordStart = positionSeconds();
+        play();
+        played.clear();
+        recordingNotes = true;
+        return done (juce::Result::ok());
+    }
+
     if (file == juce::File())
         return done (juce::Result::fail ("Guarda el proyecto antes de grabar."));
 
@@ -618,7 +902,7 @@ juce::Result Session::beginRecording()
     return juce::Result::ok();
 }
 
-bool Session::isRecording() const    { return edit->getTransport().isRecording(); }
+bool Session::isRecording() const    { return recordingNotes || edit->getTransport().isRecording(); }
 
 //==============================================================================
 void Session::play()
@@ -630,6 +914,10 @@ void Session::play()
 void Session::pause()
 {
     starting = false;
+
+    if (recordingNotes)
+        finishNoteRecording();
+
     edit->getTransport().stop (false, false);
 }
 bool Session::isPlaying() const  { return edit->getTransport().isPlaying(); }

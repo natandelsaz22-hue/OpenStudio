@@ -15,6 +15,7 @@ public:
     ~Timeline() override;
 
     std::function<void (juce::File, int track, double seconds)> onFileDropped;
+    std::function<void (juce::uint64 clip)> onOpenClip;       // doble clic en un clip de notas
 
     void refresh();                              // unas 30 veces por segundo
     void zoom (double factor);
@@ -31,12 +32,13 @@ public:
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     bool isInterestedInFileDrag (const juce::StringArray&) override;
     void filesDropped (const juce::StringArray&, int, int) override;
 
 private:
-    static constexpr int headerWidth = 200, rulerHeight = 26, rowHeight = 84, barSize = 12;
+    static constexpr int headerWidth = 232, rulerHeight = 26, rowHeight = 84, barSize = 12;
     enum class Drag { none, seek, move, trimStart, trimEnd };
 
     juce::Rectangle<int> laneArea() const;       // zona de clips

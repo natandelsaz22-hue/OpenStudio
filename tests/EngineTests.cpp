@@ -334,6 +334,131 @@ namespace
     }
 }
 
+void testInstruments (EngineHost& host)
+{
+    auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("OpenStudioTestsMidi");
+    dir.deleteRecursively();
+    dir.createDirectory();
+    const auto project = dir.getChildFile ("notas.openstudio");
+
+    Session session (host);
+    session.setTempo (120.0);
+    session.addInstrumentTrack (InstrumentPlugin::electricPiano);
+    check (session.numTracks() == 2 && session.trackInstrument (0) < 0 && session.trackInstrument (1) == 0
+               && session.armedTrack() == 1, "pista de instrumento creada y armada");
+    check (session.trackName (1) == juce::String::fromUTF8 ("Piano eléctrico"), "la pista toma el nombre del instrumento");
+
+    // ---- Notas ----
+    check (session.createMidiClip (0, 0.0, 2.0) == 0, "no hay clips de notas en pistas de audio");
+    const auto id = session.createMidiClip (1, 0.0, 2.0);
+    check (id != 0, "crear clip de notas");
+    session.addNote (id, 60, 0.0, 1.0, 100);
+    session.addNote (id, 64, 2.0, 1.0, 100);
+
+    auto midi = [&session] (juce::uint64 clipID) -> ClipInfo
+    {
+        for (auto& c : session.clips())
+            if (c.id == clipID)
+                return c;
+        return {};
+    };
+
+    check (midi (id).midi && midi (id).notes.size() == 2 && midi (id).notes[1].pitch == 64, "agregar notas");
+    session.changeNote (id, midi (id).notes[0].id, 67, 0.5, 0.5, 80);
+    check (midi (id).notes[0].pitch == 67 && near (midi (id).notes[0].start, 0.5) && midi (id).notes[0].velocity == 80, "cambiar una nota");
+    session.removeNote (id, midi (id).notes[0].id);
+    check (midi (id).notes.size() == 1, "borrar una nota");
+    session.undo();
+    check (midi (id).notes.size() == 2, "deshacer el borrado de la nota");
+
+    session.moveClip (id, 0.0, 0);
+    check (midi (id).track == 1, "las notas no pasan a una pista de audio");
+
+    session.duplicateClip (id);
+    check (session.clips().size() == 2 && session.clips()[1].notes.size() == 2 && near (session.clips()[1].start, 2.0), "duplicar clip de notas");
+    check (session.splitClip (id, 1.0) && session.clips().size() == 3 && midi (id).notes.size() == 1, "dividir clip de notas");
+    session.undo();
+    check (session.clips().size() == 2 && midi (id).notes.size() == 2, "deshacer la division");
+
+    session.setTempo (60.0);
+    check (near (midi (id).end - midi (id).start, 4.0) && midi (id).notes.size() == 2, "las notas siguen al tempo");
+    session.setTempo (120.0);
+
+    // ---- Sonido ----
+    session.setPositionSeconds (0.0);
+    session.play();
+    pump (300);
+    auto peak = render (session, 200);
+    check (peak > 0.05f, "las notas suenan (pico " + juce::String (peak, 3) + ")");
+    session.stop();
+    pump (200);
+    render (session, 300);
+    peak = render (session, 40);
+    check (peak < 0.001f, "parado: silencio (pico " + juce::String (peak, 4) + ")");
+
+    for (int k = 0; k < InstrumentPlugin::numKinds; ++k)
+    {
+        session.setTrackInstrument (1, (InstrumentPlugin::Kind) k);
+        pump (200);
+        render (session, 20);
+        const int note = k == InstrumentPlugin::drums ? 36 : 57;
+        session.playNote (1, note);
+        peak = render (session, 80);
+        session.releaseNote (1, note);
+        render (session, 250);
+        const auto after = render (session, 20);
+        check (peak > 0.03f && after < 0.002f, "tocar en directo: " + InstrumentPlugin::names()[k]
+                                                   + " (pico " + juce::String (peak, 3) + ", despues " + juce::String (after, 4) + ")");
+    }
+
+    session.setTrackInstrument (1, InstrumentPlugin::bass);
+
+    // ---- Grabar notas (no hace falta guardar antes) ----
+    {
+        SoundCard card (session.engine(), 0.0f);
+        session.setPositionSeconds (4.0);
+        juce::Result started = juce::Result::fail ("sin respuesta");
+        session.startRecording ([&started] (juce::Result r) { started = r; });
+        check (started.wasOk() && session.isRecording(), "empezar a grabar notas " + started.getErrorMessage());
+        pump (400);
+        session.playNote (1, 40, 90);
+        pump (500);
+        session.releaseNote (1, 40);
+        pump (200);
+        session.playNote (1, 43, 90);           // sigue pulsada al parar
+        pump (300);
+        session.pause();
+    }
+
+    const auto recorded = session.clips().back();
+    check (! session.isRecording() && recorded.midi && recorded.notes.size() == 2 && near (recorded.start, 4.0)
+               && recorded.notes[0].pitch == 40 && recorded.notes[0].start > 0.3 && recorded.notes[0].length > 0.6
+               && recorded.notes[1].length > 0.3,
+           "las notas tocadas quedan en un clip (" + juce::String ((int) recorded.notes.size()) + " notas)");
+
+    // ---- Guardar y abrir ----
+    const auto count = session.clips().size();
+    check (session.saveProject (project).wasOk(), "guardar proyecto con notas");
+    session.newProject();
+    const auto reopened = session.openProject (project);
+    check (reopened.wasOk() && session.trackInstrument (1) == InstrumentPlugin::bass && session.clips().size() == count
+               && session.clips()[0].notes.size() == 2, "abrir: instrumento y notas recuperados " + reopened.getErrorMessage());
+
+    pump (200);
+    session.setArmedTrack (1);
+    session.playNote (1, 45);
+    peak = render (session, 80);
+    session.releaseNote (1, 45);
+    check (peak > 0.03f, "el instrumento abierto suena (pico " + juce::String (peak, 3) + ")");
+
+    session.removeTrack (1);
+    session.undo();
+    check (session.numTracks() == 2 && session.trackInstrument (1) == InstrumentPlugin::bass, "recuperar una pista borrada");
+
+    session.newProject();
+    dir.deleteRecursively();
+}
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI juceRuntime;
@@ -346,6 +471,7 @@ int main()
 
     testProjectErrors (host);
     testSession (host);
+    testInstruments (host);
 
     return failures == 0 ? 0 : 1;
 }

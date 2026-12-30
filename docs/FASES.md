@@ -12,20 +12,31 @@
 - [x] Importar un audio y ver su forma de onda
 - [x] Probado en el PC del usuario
 
-## Fase 3: pistas, grabación y línea de tiempo (EN CURSO)
+## Fase 3: pistas, grabación y línea de tiempo (TERMINADA)
 - [x] Varias pistas: nombre, silenciar, solo, volumen, añadir y quitar
 - [x] Varios clips: mover, recortar, dividir, duplicar, borrar, deshacer y rehacer
 - [x] Línea de tiempo con compases, zoom y ajuste al pulso
 - [x] Grabar en la pista armada, con elección de entrada y monitorización
 - [x] Al guardar, los audios se copian junto al proyecto
-- [ ] Grabación probada en el PC del usuario con un micrófono real
+- [x] Probada en el PC del usuario
 
 Límites de esta fase: se graba en una sola pista y una sola entrada a la vez; no hay
 fundidos ni bucle; cambiar el tempo no estira el audio; la grabación arranca un cuarto de
 segundo después de pulsar el botón; la latencia del micrófono depende de la tarjeta de sonido.
 
-## Fases 4 a 8 (sin empezar)
-4. Piano Roll, MIDI e instrumentos
+## Fase 4: Piano Roll, MIDI e instrumentos (EN CURSO)
+- [x] Pistas de instrumento: piano eléctrico, bajo, sinte solista, colchón y batería
+- [x] Clips de notas en la línea de tiempo: crear, mover, recortar, dividir y duplicar
+- [x] Piano Roll: poner, mover, alargar y borrar notas; fuerza; rejilla 1/4, 1/8 y 1/16
+- [x] Tocar y grabar notas con el teclado del ordenador
+- [ ] Probado en el PC del usuario, con sonido real
+- [ ] Probado con un teclado MIDI físico (el código está, sin comprobar)
+
+Límites de esta fase: los instrumentos son sintetizados (no hay sonidos grabados reales ni
+biblioteca de samples o loops); se elige una nota cada vez; las notas grabadas no se ajustan
+solas a la rejilla ni compensan el retardo de la tarjeta de sonido; no se importan archivos .mid.
+
+## Fases 5 a 8 (sin empezar)
 5. Mixer, efectos y voz
 6. Automatización, mastering y exportación
 7. VST3, optimización y pruebas

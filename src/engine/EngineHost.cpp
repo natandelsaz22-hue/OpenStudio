@@ -1,4 +1,5 @@
 #include "EngineHost.h"
+#include "Instruments.h"
 
 namespace openstudio
 {
@@ -20,5 +21,7 @@ EngineHost::EngineHost (bool openAudioDevice)
                        std::make_unique<te::UIBehaviour>(),
                        std::make_unique<Behaviour> (openAudioDevice))
 {
+    // Antes de abrir ningun proyecto, para que se reconozcan al cargarlo.
+    tracktionEngine.getPluginManager().createBuiltInType<InstrumentPlugin>();
 }
 }

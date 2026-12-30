@@ -32,11 +32,13 @@ Regla: el motor no conoce la interfaz. Así se prueba sin pantalla ni tarjeta de
     CMakeLists.txt                 proyecto principal y versión
     cmake/Dependencies.cmake       descargas fijadas y verificadas
     src/engine/EngineHost.*        arranque del motor de audio
+    src/engine/Instruments.*       sintetizador y batería propios
     src/engine/ProjectService.*    crear, guardar y abrir proyectos
     src/engine/SelfTest.*          autocomprobación de extremo a extremo
     src/engine/Session.*           proyecto abierto: pistas, clips, grabación y transporte
     src/app/shell/                 ventana, diseño, colores y diálogos
     src/app/transport/             barra de reproducción
+    src/app/pianoroll/             editor de notas
     src/app/playlist/              línea de tiempo y cabeceras de pista
     src/app/Main.cpp               arranque del programa y modo --self-test
     tests/EngineTests.cpp          pruebas automáticas
@@ -47,7 +49,6 @@ Regla: el motor no conoce la interfaz. Así se prueba sin pantalla ni tarjeta de
 
 | Fase | Carpeta | Contenido | Base que se aprovecha |
 |---|---|---|---|
-| 4 | src/app/pianoroll, src/engine/instruments | Notas MIDI, instrumentos, biblioteca | 4OSC y Sampler de Tracktion |
 | 5 | src/app/mixer, src/engine/effects, src/dsp | Mixer, efectos, afinación vocal | Efectos de Tracktion; la afinación es trabajo propio |
 | 6 | src/app/automation, src/engine/export | Automatización, mastering, WAV y MP3 | Curvas de Tracktion, LAME (LGPL) para MP3 |
 | 7 | src/engine/plugins | Escaneo y carga de VST3 | Anfitrión de JUCE |

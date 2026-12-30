@@ -1,10 +1,20 @@
 #pragma once
 
+#include "Instruments.h"
 #include "ProjectService.h"
 
 namespace openstudio
 {
-/** Un trozo de audio en la linea de tiempo. Tiempos en segundos. */
+/** Una nota de un clip MIDI. Tiempos en pulsos desde el principio del clip. */
+struct NoteInfo
+{
+    juce::uint64 id = 0;
+    int pitch = 60;
+    double start = 0.0, length = 1.0;
+    int velocity = 100;
+};
+
+/** Un trozo de audio o de notas en la linea de tiempo. Tiempos en segundos. */
 struct ClipInfo
 {
     juce::uint64 id = 0;
@@ -12,6 +22,8 @@ struct ClipInfo
     double start = 0.0, end = 0.0, offset = 0.0;   // offset: punto del archivo donde empieza
     juce::String name;
     juce::File file;
+    bool midi = false;
+    std::vector<NoteInfo> notes;
 };
 
 /** El proyecto abierto: pistas, clips, transporte y grabacion.
@@ -49,6 +61,22 @@ public:
     void setTrackVolumeDb (int, float);
     int armedTrack() const;                        // pista en la que se graba
     void setArmedTrack (int);
+
+    // Instrumentos (una pista con instrumento solo admite clips de notas)
+    int trackInstrument (int) const;               // -1 si es una pista de audio
+    void addInstrumentTrack (InstrumentPlugin::Kind);
+    void setTrackInstrument (int, InstrumentPlugin::Kind);
+    /** Toca una nota en una pista de instrumento. Se graba si se esta grabando en ella. */
+    void playNote (int track, int pitch, int velocity = 100);
+    void releaseNote (int track, int pitch);
+    /** Escucha los teclados MIDI conectados: tocan en la pista marcada con R. */
+    void connectMidiKeyboards();
+
+    // Notas
+    juce::uint64 createMidiClip (int track, double startSeconds, double lengthSeconds);
+    void addNote (juce::uint64 clip, int pitch, double startBeat, double lengthBeats, int velocity);
+    void changeNote (juce::uint64 clip, juce::uint64 note, int pitch, double startBeat, double lengthBeats, int velocity);
+    void removeNote (juce::uint64 clip, juce::uint64 note);
 
     // Clips
     std::vector<ClipInfo> clips() const;
@@ -100,7 +128,11 @@ public:
 private:
     void adopt (std::unique_ptr<te::Edit>);
     te::AudioTrack* track (int) const;
-    te::WaveAudioClip* clip (juce::uint64) const;
+    te::Clip* clip (juce::uint64) const;
+    te::MidiClip* midiClip (juce::uint64) const;
+    te::MidiNote* noteIn (te::MidiClip&, juce::uint64) const;
+    InstrumentPlugin* instrumentOn (int) const;
+    void finishNoteRecording();
     void beginChange();
     void ensureInputsOpen();
     juce::Result armInput();
@@ -118,6 +150,13 @@ private:
     bool monitor = false;
     bool dirty = false, starting = false, inputsReady = false;
     double recordStart = 0.0;
+
+    struct Played { int pitch, velocity; double start, end; };     // end < 0: tecla aun pulsada
+    std::vector<Played> played;
+    bool recordingNotes = false;
+
+    struct MidiKeyboards;
+    std::unique_ptr<MidiKeyboards> keyboards;
 
     JUCE_DECLARE_WEAK_REFERENCEABLE (Session)
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Session)
