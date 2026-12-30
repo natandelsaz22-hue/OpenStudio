@@ -1,5 +1,6 @@
 # Motor de OpenStudio: sin ventanas ni botones. La app y las pruebas lo usan igual.
 add_library(OpenStudioEngine STATIC
+    Effects.cpp
     EngineHost.cpp
     Instruments.cpp
     ProjectService.cpp

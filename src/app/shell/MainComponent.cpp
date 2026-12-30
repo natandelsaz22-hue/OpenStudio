@@ -23,6 +23,7 @@ MainComponent::MainComponent (Session& s) : session (s)
 
     timeline.onOpenClip = [this] (juce::uint64 clip) { openPianoRoll (clip); };
     pianoRoll.onClose = [this] { closePianoRoll(); };
+    mixer.onClose = [this] { showMixer (false); };
 
     auto setup = [this] (juce::TextButton& button, const char* label, const char* help, std::function<void()> action)
     {
@@ -51,6 +52,11 @@ MainComponent::MainComponent (Session& s) : session (s)
            [this] { timeline.setSnap (snapButton.getToggleState()); });
     setup (zoomOutButton, "-", "Alejar (Ctrl + rueda)", [this] { timeline.zoom (0.7); });
     setup (zoomInButton, "+", "Acercar (Ctrl + rueda)", [this] { timeline.zoom (1.4); });
+    setup (mixerButton, "Mezclador", "Volumen, panorama y efectos de cada pista (tecla M)",
+           [this] { showMixer (mixerButton.getToggleState()); });
+    mixerButton.setClickingTogglesState (true);
+    mixerButton.setColour (juce::TextButton::buttonOnColourId, theme::accent);
+    mixerButton.setColour (juce::TextButton::textColourOnId, juce::Colours::black);
     snapButton.setClickingTogglesState (true);
     snapButton.setToggleState (true, juce::dontSendNotification);
     snapButton.setColour (juce::TextButton::buttonOnColourId, theme::accent);
@@ -62,6 +68,7 @@ MainComponent::MainComponent (Session& s) : session (s)
     addAndMakeVisible (timeline);
     addAndMakeVisible (status);
     addChildComponent (pianoRoll);
+    addChildComponent (mixer);
 
     setWantsKeyboardFocus (true);
     setSize (1180, 680);
@@ -86,6 +93,9 @@ void MainComponent::timerCallback()
 
     if (pianoRoll.isVisible())
         pianoRoll.refresh();
+
+    if (mixer.isVisible())
+        mixer.refresh();
 
     session.connectMidiKeyboards();
     updateEditButtons();
@@ -134,7 +144,8 @@ void MainComponent::resized()
     place (duplicateButton, 76, 4);
     place (deleteButton, 62, 14);
     place (undoButton, 78, 4);
-    place (redoButton, 72);
+    place (redoButton, 72, 14);
+    place (mixerButton, 96);
     zoomInButton.setBounds (tools.removeFromRight (28));
     tools.removeFromRight (3);
     zoomOutButton.setBounds (tools.removeFromRight (28));
@@ -145,6 +156,9 @@ void MainComponent::resized()
 
     if (pianoRoll.isVisible())
         pianoRoll.setBounds (area.removeFromBottom (juce::jmin (330, area.getHeight() * 6 / 10)));
+
+    if (mixer.isVisible())
+        mixer.setBounds (area.removeFromBottom (juce::jmin (360, area.getHeight() * 7 / 10)));
 
     timeline.setBounds (area);
 }
@@ -165,8 +179,23 @@ void MainComponent::chooseInstrument()
                         });
 }
 
+void MainComponent::showMixer (bool show)
+{
+    // El mezclador y el editor de notas comparten la parte de abajo.
+    if (show)
+        pianoRoll.setVisible (false);
+
+    mixer.setVisible (show);
+    mixerButton.setToggleState (show, juce::dontSendNotification);
+    resized();
+
+    if (show)
+        mixer.refresh();
+}
+
 void MainComponent::openPianoRoll (juce::uint64 clip)
 {
+    showMixer (false);
     pianoRoll.setVisible (true);
     resized();
     pianoRoll.open (clip);
@@ -251,6 +280,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
 
     const auto command = juce::ModifierKeys::commandModifier;
 
+    if (key == juce::KeyPress ('m', 0, 0))                                                      { showMixer (! mixer.isVisible()); return true; }
     if (key == juce::KeyPress ('r', 0, 0))                                                      { toggleRecord(); return true; }
     if (key == juce::KeyPress ('s', 0, 0))                                                      { timeline.splitSelected(); return true; }
     if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey)

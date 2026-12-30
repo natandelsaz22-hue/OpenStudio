@@ -1,4 +1,5 @@
 #include "EngineHost.h"
+#include "Effects.h"
 #include "Instruments.h"
 
 namespace openstudio
@@ -23,5 +24,6 @@ EngineHost::EngineHost (bool openAudioDevice)
 {
     // Antes de abrir ningun proyecto, para que se reconozcan al cargarlo.
     tracktionEngine.getPluginManager().createBuiltInType<InstrumentPlugin>();
+    tracktionEngine.getPluginManager().createBuiltInType<EffectPlugin>();
 }
 }

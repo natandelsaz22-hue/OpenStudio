@@ -74,6 +74,7 @@ void Session::adopt (std::unique_ptr<te::Edit> next)
     played.clear();
     inputsReady = false;                       // el proyecto nuevo se prepara al listar entradas
     edit = std::move (next);
+    trackMeters.clear();                       // los medidores del proyecto anterior ya no existen
     armed = {};
 
     // Suelta los audios del proyecto anterior: Windows no deja mover ni renombrar su carpeta
@@ -362,6 +363,204 @@ te::MidiNote* Session::noteIn (te::MidiClip& c, juce::uint64 id) const
             return n;
 
     return nullptr;
+}
+
+//==============================================================================
+juce::StringArray vocalPresetNames()
+{
+    return { "Voz clara", juce::String::fromUTF8 ("Voz urbana (afinada)"), "Voz suave" };
+}
+
+float Session::trackPan (int i) const
+{
+    if (auto* t = track (i))
+        if (auto* volume = t->getVolumePlugin())
+            return volume->getPan();
+
+    return 0.0f;
+}
+
+void Session::setTrackPan (int i, float pan)
+{
+    pan = juce::jlimit (-1.0f, 1.0f, pan);
+
+    if (auto* t = track (i); t != nullptr && std::abs (pan - trackPan (i)) >= 0.005f)
+        if (auto* volume = t->getVolumePlugin())
+        {
+            volume->setPan (pan);
+            dirty = true;
+        }
+}
+
+float Session::readTrackLevelDb (int i)
+{
+    if (auto* t = track (i))
+        if (auto* meterPlugin = t->getLevelMeterPlugin())
+        {
+            auto& client = trackMeters[t->itemID.getRawID()];
+
+            if (client == nullptr)
+                client = std::make_unique<te::LevelMeasurer::Client>();
+
+            meterPlugin->measurer.removeClient (*client);
+            meterPlugin->measurer.addClient (*client);
+            return juce::jmax (client->getAndClearAudioLevel (0).dB, client->getAndClearAudioLevel (1).dB);
+        }
+
+    return -100.0f;
+}
+
+te::PluginList* Session::pluginsOf (int channel) const
+{
+    if (channel == masterChannel)
+        return &edit->getMasterPluginList();
+
+    auto* t = track (channel);
+    return t != nullptr ? &t->pluginList : nullptr;
+}
+
+std::vector<EffectPlugin*> Session::effectsOn (int channel) const
+{
+    std::vector<EffectPlugin*> result;
+
+    if (auto* list = pluginsOf (channel))
+        for (auto* plugin : *list)
+            if (auto* effect = dynamic_cast<EffectPlugin*> (plugin))
+                result.push_back (effect);
+
+    return result;
+}
+
+EffectPlugin* Session::effectAt (int channel, int index) const
+{
+    const auto effects = effectsOn (channel);
+    return juce::isPositiveAndBelow (index, (int) effects.size()) ? effects[(size_t) index] : nullptr;
+}
+
+int Session::numEffects (int channel) const    { return (int) effectsOn (channel).size(); }
+
+EffectType Session::effectType (int channel, int index) const
+{
+    auto* effect = effectAt (channel, index);
+    return effect != nullptr ? effect->type() : EffectType::equaliser;
+}
+
+void Session::insertEffect (int channel, EffectType type, const std::vector<float>& values)
+{
+    auto* list = pluginsOf (channel);
+
+    if (list == nullptr)
+        return;
+
+    // En una pista van antes del volumen (y despues del instrumento y de los efectos ya puestos).
+    int position = list->size();
+
+    if (channel != masterChannel)
+        if (auto* volume = track (channel)->getVolumePlugin())
+            position = list->indexOf (volume);
+
+    auto plugin = edit->getPluginCache().createNewPlugin (EffectPlugin::xmlTypeName, {});
+
+    if (plugin == nullptr)
+        return;
+
+    list->insertPlugin (plugin, position, nullptr);
+    auto& effect = dynamic_cast<EffectPlugin&> (*plugin);
+    effect.setType (type);
+
+    for (int i = 0; i < (int) values.size(); ++i)
+        effect.setValue (i, values[(size_t) i]);
+}
+
+void Session::addEffect (int channel, EffectType type)
+{
+    if (isRecording() || numEffects (channel) >= 8)
+        return;
+
+    beginChange();
+    insertEffect (channel, type, {});
+}
+
+void Session::removeEffect (int channel, int index)
+{
+    if (auto* effect = effectAt (channel, index); effect != nullptr && ! isRecording())
+    {
+        beginChange();
+        effect->deleteFromParent();
+    }
+}
+
+bool Session::effectEnabled (int channel, int index) const
+{
+    auto* effect = effectAt (channel, index);
+    return effect != nullptr && effect->isEnabled();
+}
+
+void Session::setEffectEnabled (int channel, int index, bool on)
+{
+    if (auto* effect = effectAt (channel, index); effect != nullptr && effect->isEnabled() != on)
+    {
+        beginChange();
+        effect->setEnabled (on);
+    }
+}
+
+float Session::effectValue (int channel, int index, int param) const
+{
+    auto* effect = effectAt (channel, index);
+    return effect != nullptr ? effect->value (param) : 0.0f;
+}
+
+void Session::setEffectValue (int channel, int index, int param, float v, bool newStep)
+{
+    if (auto* effect = effectAt (channel, index); effect != nullptr && ! juce::exactlyEqual (effect->value (param), v))
+    {
+        if (newStep)
+            beginChange();
+
+        effect->setValue (param, v);
+        dirty = true;
+    }
+}
+
+void Session::applyVocalPreset (int index, VocalPreset preset)
+{
+    if (track (index) == nullptr || instrumentOn (index) != nullptr || isRecording())
+        return;
+
+    beginChange();
+
+    for (auto* effect : effectsOn (index))
+        effect->deleteFromParent();
+
+    using T = EffectType;
+
+    switch (preset)
+    {
+        case VocalPreset::clear:
+            insertEffect (index, T::lowCut, { 90 });
+            insertEffect (index, T::gate, { -48 });
+            insertEffect (index, T::compressor, { -20, 3, 5 });
+            insertEffect (index, T::equaliser, { -2, 1, 3 });
+            insertEffect (index, T::reverb, { 35, 15 });
+            break;
+
+        case VocalPreset::urban:
+            insertEffect (index, T::lowCut, { 100 });
+            insertEffect (index, T::pitch, { 0, 0, 0 });
+            insertEffect (index, T::compressor, { -24, 5, 7 });
+            insertEffect (index, T::equaliser, { -3, 0, 4 });
+            insertEffect (index, T::echo, { (float) juce::jlimit (50.0, 1000.0, beatSeconds() * 750.0), 25, 15 });
+            insertEffect (index, T::reverb, { 40, 18 });
+            break;
+
+        case VocalPreset::soft:
+            insertEffect (index, T::lowCut, { 80 });
+            insertEffect (index, T::compressor, { -18, 2.5f, 3 });
+            insertEffect (index, T::equaliser, { 1, -1, 2 });
+            insertEffect (index, T::reverb, { 70, 35 });
+            break;
+    }
 }
 
 //==============================================================================
@@ -992,6 +1191,8 @@ std::pair<float, float> Session::readOutputLevelsDb()
         context->masterLevels.addClient (meter);
     }
 
-    return { meter.getAndClearAudioLevel (0).dB, meter.getAndClearAudioLevel (1).dB };
+    const auto left = meter.getAndClearAudioLevel (0).dB, right = meter.getAndClearAudioLevel (1).dB;
+    lastOutputDb = juce::jmax (left, right);
+    return { left, right };
 }
 }

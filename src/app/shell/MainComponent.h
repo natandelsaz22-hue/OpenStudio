@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../mixer/Mixer.h"
 #include "../pianoroll/PianoRoll.h"
 #include "../playlist/Timeline.h"
 #include "../transport/TransportBar.h"
@@ -35,6 +36,7 @@ private:
     void chooseInstrument();
     void openPianoRoll (juce::uint64 clip);
     void closePianoRoll();
+    void showMixer (bool);
     void releaseKeys();
     void report (const juce::Result&);
 
@@ -42,6 +44,8 @@ private:
     TransportBar bar { session };
     Timeline timeline { session };
     PianoRoll pianoRoll { session };
+    Mixer mixer { session };
+    juce::TextButton mixerButton;
     juce::TextButton instrumentButton, keysButton;
     std::map<char, std::pair<int, int>> heldKeys;      // tecla -> pista y nota que suena
     int octave = 4;

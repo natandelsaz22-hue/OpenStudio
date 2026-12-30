@@ -459,6 +459,206 @@ void testInstruments (EngineHost& host)
     dir.deleteRecursively();
 }
 
+/** Procesa un tono con un efecto y devuelve lo que sale. */
+std::vector<float> throughEffect (EffectType type, EffectValues values, double frequency, float level,
+                                  double seconds = 1.0, bool harmonics = false)
+{
+    constexpr double rate = 44100.0;
+    EffectProcessor processor;
+    processor.prepare (rate);
+    std::vector<float> left ((size_t) (rate * seconds)), right;
+
+    for (size_t i = 0; i < left.size(); ++i)
+    {
+        const auto phase = juce::MathConstants<double>::twoPi * frequency * (double) i / rate;
+        left[i] = level * (float) (harmonics ? 0.5 * std::sin (phase) + 0.3 * std::sin (2 * phase) + 0.2 * std::sin (3 * phase)
+                                             : std::sin (phase));
+    }
+
+    right = left;
+
+    for (size_t start = 0; start < left.size(); start += 480)
+        processor.process (type, values, left.data() + start, right.data() + start,
+                           (int) juce::jmin ((size_t) 480, left.size() - start));
+
+    return left;
+}
+
+float peakBetween (const std::vector<float>& data, double from, double to)
+{
+    float peak = 0.0f;
+
+    for (auto i = (size_t) (from * 44100); i < juce::jmin (data.size(), (size_t) (to * 44100)); ++i)
+        peak = juce::jmax (peak, std::abs (data[i]));
+
+    return peak;
+}
+
+/** Frecuencia fundamental de la segunda mitad, por autocorrelacion. */
+double frequencyOf (const std::vector<float>& data)
+{
+    const size_t from = data.size() / 2, window = 8192;
+    double best = 0.0;
+    int bestLag = 0;
+    std::vector<double> score (700);
+
+    for (int lag = 40; lag < 700; ++lag)
+    {
+        double sum = 0.0, a = 0.0, b = 0.0;
+
+        for (size_t i = from; i < from + window; ++i)
+        {
+            sum += data[i] * data[i + (size_t) lag];
+            a += data[i] * data[i];
+            b += data[i + (size_t) lag] * data[i + (size_t) lag];
+        }
+
+        score[(size_t) lag] = sum / std::sqrt (a * b + 1.0e-12);
+        best = juce::jmax (best, score[(size_t) lag]);
+    }
+
+    for (int lag = 41; lag < 699 && bestLag == 0; ++lag)
+        if (score[(size_t) lag] > 0.9 * best && score[(size_t) lag] >= score[(size_t) lag - 1] && score[(size_t) lag] >= score[(size_t) lag + 1])
+            bestLag = lag;
+
+    if (bestLag == 0)
+        return 0.0;
+
+    const auto a = score[(size_t) bestLag - 1], b = score[(size_t) bestLag], c = score[(size_t) bestLag + 1];
+    return 44100.0 / (bestLag + 0.5 * (a - c) / (a - 2 * b + c));
+}
+
+void testEffects()
+{
+    using T = EffectType;
+    auto peakAfter = [] (const std::vector<float>& d) { return peakBetween (d, 0.5, 1.0); };
+
+    check (std::abs (peakAfter (throughEffect (T::equaliser, { 0, 0, 0 }, 100, 0.3f)) - 0.3f) < 0.01f, "ecualizador plano no cambia nada");
+    check (peakAfter (throughEffect (T::equaliser, { 12, 0, 0 }, 60, 0.2f)) > 0.6f, "ecualizador: sube graves");
+    check (peakAfter (throughEffect (T::equaliser, { 0, 0, -12 }, 12000, 0.4f)) < 0.15f, "ecualizador: baja agudos");
+    check (peakAfter (throughEffect (T::compressor, { -20, 4, 0 }, 440, 0.8f)) < 0.3f, "compresor: baja lo fuerte");
+    check (std::abs (peakAfter (throughEffect (T::compressor, { -20, 4, 0 }, 440, 0.05f)) - 0.05f) < 0.005f, "compresor: respeta lo suave");
+    check (peakAfter (throughEffect (T::gate, { -40, 0, 0 }, 440, 0.003f)) < 0.0002f, "puerta: calla el ruido");
+    check (peakAfter (throughEffect (T::gate, { -40, 0, 0 }, 440, 0.3f)) > 0.29f, "puerta: deja pasar la voz");
+    check (peakAfter (throughEffect (T::lowCut, { 200, 0, 0 }, 40, 0.5f)) < 0.05f, "cortar graves");
+
+    // Eco y reverb: queda cola despues de que el sonido termine.
+    for (auto type : { T::echo, T::reverb })
+    {
+        EffectProcessor processor;
+        processor.prepare (44100.0);
+        std::vector<float> l (44100, 0.0f), r (44100, 0.0f);
+        l[0] = r[0] = 1.0f;
+        const EffectValues values = type == T::echo ? EffectValues { 250, 50, 50 } : EffectValues { 60, 40, 0 };
+        processor.process (type, values, l.data(), r.data(), 44100);
+        const auto tail = peakBetween (l, 0.24, 0.6);
+        check (tail > 0.005f, effectNames()[(int) type] + ": deja cola (" + juce::String (tail, 3) + ")");
+
+        if (type == T::echo)
+            check (std::abs (l[11025] - 0.5f) < 0.001f, "eco: repite a su tiempo");
+    }
+
+    // Afinador.
+    auto tuned = [] (double frequency, float key, float scale, bool harmonics)
+    {
+        return frequencyOf (throughEffect (T::pitch, { key, scale, 0 }, frequency, 0.5f, 1.5, harmonics));
+    };
+
+    auto about = [] (double got, double expected) { return std::abs (1200.0 * std::log2 (juce::jmax (1.0, got) / expected)) < 12.0; };
+
+    for (auto harmonics : { false, true })
+    {
+        const juce::String kind = harmonics ? " (con armonicos)" : "";
+        const auto a = tuned (430.0, 0, 0, harmonics);
+        check (about (a, 440.0), "afinador: 430 Hz sube a La" + kind + ": " + juce::String (a, 1));
+        const auto b = tuned (226.0, 0, 0, harmonics);
+        check (about (b, 220.0), "afinador: 226 Hz baja a La" + kind + ": " + juce::String (b, 1));
+        const auto c = tuned (135.0, 0, 0, harmonics);
+        check (about (c, 138.59), "afinador: voz grave a Do#" + kind + ": " + juce::String (c, 1));
+    }
+
+    const auto inScale = tuned (280.0, 0, 1, true);          // 280 Hz esta junto a Do#, que no es de Do mayor
+    check (about (inScale, 293.66), "afinador: respeta la tonalidad: " + juce::String (inScale, 1));
+    const auto loud = peakBetween (throughEffect (T::pitch, { 0, 0, 0 }, 430, 0.5f, 1.5), 0.5, 1.5);
+    check (loud > 0.4f && loud < 0.6f, "afinador: mantiene el volumen (" + juce::String (loud, 3) + ")");
+    check (peakBetween (throughEffect (T::pitch, { 0, 0, 0 }, 430, 0.0f), 0.0, 1.0) < 1.0e-6f, "afinador: silencio entra, silencio sale");
+}
+
+void testMixer (EngineHost& host)
+{
+    auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("OpenStudioTestsMix");
+    dir.deleteRecursively();
+    dir.createDirectory();
+    const auto project = dir.getChildFile ("mezcla.openstudio");
+
+    Session session (host);
+    session.addInstrumentTrack (InstrumentPlugin::electricPiano);
+    session.addEffect (1, EffectType::equaliser);
+    session.addEffect (1, EffectType::reverb);
+    session.addEffect (Session::masterChannel, EffectType::compressor);
+    check (session.numEffects (1) == 2 && session.numEffects (0) == 0 && session.numEffects (Session::masterChannel) == 1
+               && session.trackInstrument (1) == 0, "efectos en una pista y en la salida general");
+
+    session.setEffectValue (1, 0, 2, -5.0f);
+    session.setEffectValue (1, 0, 0, 99.0f);
+    check (near (session.effectValue (1, 0, 2), -5.0) && near (session.effectValue (1, 0, 0), 12.0), "cambiar valores (con limites)");
+    session.setEffectEnabled (1, 1, false);
+    check (! session.effectEnabled (1, 1) && session.effectEnabled (1, 0), "desactivar un efecto");
+    session.removeEffect (1, 1);
+    check (session.numEffects (1) == 1, "quitar un efecto");
+    session.undo();
+    check (session.numEffects (1) == 2 && session.effectType (1, 1) == EffectType::reverb, "deshacer al quitar");
+
+    session.applyVocalPreset (1, VocalPreset::urban);
+    check (session.numEffects (1) == 2, "los preajustes de voz no tocan pistas de instrumento");
+    session.applyVocalPreset (0, VocalPreset::urban);
+    check (session.numEffects (0) == 6 && session.effectType (0, 1) == EffectType::pitch, "preajuste de voz urbana");
+
+    session.setTrackPan (1, -1.0f);
+    check (near (session.trackPan (1), -1.0), "panorama");
+
+    // ---- Los efectos actuan sobre el sonido del motor ----
+    auto loudness = [&session]
+    {
+        pump (200);
+        render (session, 30);
+        session.readTrackLevelDb (1);
+        session.playNote (1, 69);
+        const auto peak = render (session, 60);
+        const auto meterDb = session.readTrackLevelDb (1);
+        session.releaseNote (1, 69);
+        render (session, 250);
+        return std::pair<float, float> (peak, meterDb);
+    };
+
+    session.removeEffect (Session::masterChannel, 0);
+    session.removeEffect (1, 1);
+    session.setEffectValue (1, 0, 0, 0.0f);
+    session.setEffectValue (1, 0, 2, 0.0f);
+    const auto plain = loudness();
+    session.setEffectValue (1, 0, 1, -12.0f);
+    session.setEffectValue (1, 0, 0, -12.0f);
+    const auto quieter = loudness();
+    check (plain.first > 0.05f && quieter.first < plain.first * 0.85f,
+           "el ecualizador de la pista se oye (" + juce::String (plain.first, 3) + " -> " + juce::String (quieter.first, 3) + ")");
+    check (plain.second > -40.0f, "medidor de la pista (" + juce::String (plain.second, 1) + " dB)");
+    session.setEffectEnabled (1, 0, false);
+    const auto bypassed = loudness();
+    check (std::abs (bypassed.first - plain.first) < plain.first * 0.2f, "desactivado no afecta");
+
+    // ---- Guardar y abrir ----
+    session.setEffectValue (0, 1, 0, 9.0f);
+    check (session.saveProject (project).wasOk(), "guardar la mezcla");
+    session.newProject();
+    check (session.numEffects (0) == 0, "proyecto nuevo sin efectos");
+    const auto reopened = session.openProject (project);
+    check (reopened.wasOk() && session.numEffects (0) == 6 && session.numEffects (1) == 1 && near (session.effectValue (0, 1, 0), 9.0)
+               && ! session.effectEnabled (1, 0) && near (session.trackPan (1), -1.0), "abrir: efectos y panorama recuperados");
+
+    session.newProject();
+    dir.deleteRecursively();
+}
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI juceRuntime;
@@ -472,6 +672,8 @@ int main()
     testProjectErrors (host);
     testSession (host);
     testInstruments (host);
+    testEffects();
+    testMixer (host);
 
     return failures == 0 ? 0 : 1;
 }

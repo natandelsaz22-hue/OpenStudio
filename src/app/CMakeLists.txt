@@ -10,6 +10,7 @@ target_sources(OpenStudio PRIVATE
     transport/TransportBar.cpp
     playlist/TrackHeader.cpp
     playlist/Timeline.cpp
-    pianoroll/PianoRoll.cpp)
+    pianoroll/PianoRoll.cpp
+    mixer/Mixer.cpp)
 
 target_link_libraries(OpenStudio PRIVATE OpenStudioEngine)

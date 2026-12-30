@@ -24,20 +24,31 @@ Límites de esta fase: se graba en una sola pista y una sola entrada a la vez; n
 fundidos ni bucle; cambiar el tempo no estira el audio; la grabación arranca un cuarto de
 segundo después de pulsar el botón; la latencia del micrófono depende de la tarjeta de sonido.
 
-## Fase 4: Piano Roll, MIDI e instrumentos (EN CURSO)
+## Fase 4: Piano Roll, MIDI e instrumentos (TERMINADA)
 - [x] Pistas de instrumento: piano eléctrico, bajo, sinte solista, colchón y batería
 - [x] Clips de notas en la línea de tiempo: crear, mover, recortar, dividir y duplicar
 - [x] Piano Roll: poner, mover, alargar y borrar notas; fuerza; rejilla 1/4, 1/8 y 1/16
 - [x] Tocar y grabar notas con el teclado del ordenador
-- [ ] Probado en el PC del usuario, con sonido real
+- [x] Probado en el PC del usuario
 - [ ] Probado con un teclado MIDI físico (el código está, sin comprobar)
 
 Límites de esta fase: los instrumentos son sintetizados (no hay sonidos grabados reales ni
 biblioteca de samples o loops); se elige una nota cada vez; las notas grabadas no se ajustan
 solas a la rejilla ni compensan el retardo de la tarjeta de sonido; no se importan archivos .mid.
 
-## Fases 5 a 8 (sin empezar)
-5. Mixer, efectos y voz
+## Fase 5: mezclador, efectos y voz (EN CURSO)
+- [x] Mezclador con volumen, panorama, medidor, silenciar y solo
+- [x] Efectos por pista y en la salida general: ecualizador, compresor, puerta de ruido,
+      cortar graves, reverb y eco
+- [x] Afinador de voz con tonalidad, escala y suavidad
+- [x] Tres preajustes de voz
+- [ ] Probado en el PC del usuario con su voz
+
+Límites de esta fase: el afinador es para una sola voz (no acordes) y no suena igual que
+Auto-Tune comercial; añade unos 18 ms de retardo; no se puede cambiar el orden de los
+efectos; máximo 8 por canal.
+
+## Fases 6 a 8 (sin empezar)
 6. Automatización, mastering y exportación
 7. VST3, optimización y pruebas
 8. Instalador final (hay uno básico desde la Fase 1)

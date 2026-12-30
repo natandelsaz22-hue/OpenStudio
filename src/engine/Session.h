@@ -1,10 +1,14 @@
 #pragma once
 
+#include "Effects.h"
 #include "Instruments.h"
 #include "ProjectService.h"
 
 namespace openstudio
 {
+enum class VocalPreset { clear, urban, soft };
+juce::StringArray vocalPresetNames();
+
 /** Una nota de un clip MIDI. Tiempos en pulsos desde el principio del clip. */
 struct NoteInfo
 {
@@ -61,6 +65,23 @@ public:
     void setTrackVolumeDb (int, float);
     int armedTrack() const;                        // pista en la que se graba
     void setArmedTrack (int);
+
+    // Mezclador. En los efectos, el canal -1 es la salida general.
+    static constexpr int masterChannel = -1;
+    float trackPan (int) const;                    // -1 izquierda, 1 derecha
+    void setTrackPan (int, float);
+    float readTrackLevelDb (int);                  // pico desde la ultima llamada
+    int numEffects (int channel) const;
+    EffectType effectType (int channel, int index) const;
+    void addEffect (int channel, EffectType);
+    void removeEffect (int channel, int index);
+    bool effectEnabled (int channel, int index) const;
+    void setEffectEnabled (int channel, int index, bool);
+    float effectValue (int channel, int index, int param) const;
+    /** newStep = false une el cambio con el anterior (mientras se arrastra un control). */
+    void setEffectValue (int channel, int index, int param, float, bool newStep = true);
+    /** Sustituye los efectos de la pista por una cadena pensada para voz. */
+    void applyVocalPreset (int track, VocalPreset);
 
     // Instrumentos (una pista con instrumento solo admite clips de notas)
     int trackInstrument (int) const;               // -1 si es una pista de audio
@@ -122,6 +143,8 @@ public:
 
     /** Pico de salida desde la ultima llamada, en dB (izquierda, derecha). */
     std::pair<float, float> readOutputLevelsDb();
+    /** El mayor de los dos picos de la ultima lectura (no consume el nivel). */
+    float lastOutputLevelDb() const                { return lastOutputDb; }
 
     te::Engine& engine()                           { return host.engine(); }
 
@@ -132,6 +155,10 @@ private:
     te::MidiClip* midiClip (juce::uint64) const;
     te::MidiNote* noteIn (te::MidiClip&, juce::uint64) const;
     InstrumentPlugin* instrumentOn (int) const;
+    te::PluginList* pluginsOf (int channel) const;
+    std::vector<EffectPlugin*> effectsOn (int channel) const;
+    EffectPlugin* effectAt (int channel, int index) const;
+    void insertEffect (int channel, EffectType, const std::vector<float>& values);
     void finishNoteRecording();
     void beginChange();
     void ensureInputsOpen();
@@ -143,6 +170,7 @@ private:
     EngineHost& host;
     ProjectService projects;
     te::LevelMeasurer::Client meter;               // debe destruirse despues de `edit`
+    std::map<juce::uint64, std::unique_ptr<te::LevelMeasurer::Client>> trackMeters;   // tambien antes de `edit`
     std::unique_ptr<te::Edit> edit;
     juce::File file;
     te::EditItemID armed;
@@ -150,6 +178,7 @@ private:
     bool monitor = false;
     bool dirty = false, starting = false, inputsReady = false;
     double recordStart = 0.0;
+    float lastOutputDb = -100.0f;
 
     struct Played { int pitch, velocity; double start, end; };     // end < 0: tecla aun pulsada
     std::vector<Played> played;
